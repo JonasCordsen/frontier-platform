@@ -31,7 +31,7 @@ npm start
 1. **Azure:** create a resource group and a federated credential (OIDC) for this repo's `main` branch and the `production` environment. Grant **Contributor** on the resource group.
 2. **GitHub → Settings → Secrets and variables → Actions → Variables:** `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`.
 3. Run the **Deploy infra** workflow (manually). It runs `what-if` and then deploys.
-4. Copy the Static Web App deployment token to the secret `AZURE_STATIC_WEB_APPS_API_TOKEN`, and the App Insights connection string to the variable `APPINSIGHTS_CONNECTION_STRING`. Set `SITE_URL` to the site's URL.
+4. Copy the Static Web App deployment token to the secret `AZURE_STATIC_WEB_APPS_API_TOKEN`, and the App Insights connection string to the variable `APPINSIGHTS_CONNECTION_STRING`. Set `SITE_URL` to the site's URL, and set the variable `SITE_DEPLOY_ENABLED` to `true`.
 5. Push to `main`. **Deploy site** builds and publishes. Pull requests get preview environments.
 
 ## Updating the activity log

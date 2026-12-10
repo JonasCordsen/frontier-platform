@@ -1,0 +1,349 @@
+From 405cdb079f0d46d89cdb8f6cbc5c143dd87fe4ff Mon Sep 17 00:00:00 2001
+From: Jonas Blicher-Cordsen <JonasCordsen@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:27:15 +0100
+Subject: [PATCH] Add missing dotfiles (CI/CD workflows, Copilot instructions,
+ .gitignore), gate deploys, fix author name
+
+The first commit was pushed without hidden files, so no workflows ran.
+
+- .github/workflows: CI (site build + tests, Bicep lint, Pester), site
+  deploy with PR previews, infra deploy via OIDC with what-if
+- Site deploy is gated on repo variable SITE_DEPLOY_ENABLED and infra
+  deploy on AZURE_CLIENT_ID, so PRs stay green before Azure is set up
+- .github/copilot-instructions.md, .gitignore, .editorconfig
+- Author name: Jonas Blicher-Cordsen (LICENSE, About, blog author)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016GbrWU4vmdDGJWnmsnSFXz
+---
+ .editorconfig                      | 15 ++++++++
+ .github/copilot-instructions.md    | 19 ++++++++++
+ .github/workflows/ci.yml           | 59 ++++++++++++++++++++++++++++++
+ .github/workflows/deploy-infra.yml | 55 ++++++++++++++++++++++++++++
+ .github/workflows/deploy-site.yml  | 59 ++++++++++++++++++++++++++++++
+ .gitignore                         | 13 +++++++
+ LICENSE                            |  2 +-
+ README.md                          |  2 +-
+ website/blog/authors.yml           |  2 +-
+ website/src/pages/about.md         |  4 +-
+ 10 files changed, 225 insertions(+), 5 deletions(-)
+ create mode 100644 .editorconfig
+ create mode 100644 .github/copilot-instructions.md
+ create mode 100644 .github/workflows/ci.yml
+ create mode 100644 .github/workflows/deploy-infra.yml
+ create mode 100644 .github/workflows/deploy-site.yml
+ create mode 100644 .gitignore
+
+diff --git a/.editorconfig b/.editorconfig
+new file mode 100644
+index 0000000..85f03f5
+--- /dev/null
++++ b/.editorconfig
+@@ -0,0 +1,15 @@
++root = true
++
++[*]
++charset = utf-8
++end_of_line = lf
++insert_final_newline = true
++indent_style = space
++indent_size = 2
++trim_trailing_whitespace = true
++
++[*.ps1]
++indent_size = 4
++
++[*.md]
++trim_trailing_whitespace = false
+diff --git a/.github/copilot-instructions.md b/.github/copilot-instructions.md
+new file mode 100644
+index 0000000..f6646f2
+--- /dev/null
++++ b/.github/copilot-instructions.md
+@@ -0,0 +1,19 @@
++# Copilot instructions for this repo
++
++## Bicep
++- Use **Azure Verified Modules** (`br/public:avm/...`) where a module exists, with a pinned version. Raw resources only when no AVM module exists; say why in a comment.
++- Every parameter has `@description`. Use `@allowed` for constrained values. No hardcoded subscription IDs, tenant IDs or environment URLs.
++- Never output secrets or keys. Client-side values (like an App Insights connection string) are allowed, with a comment.
++- After changes: `az bicep build --file infra/main.bicep` and `az bicep lint` must pass with no warnings.
++
++## PowerShell / Pester
++- Pester 5 syntax (`BeforeAll`, `Describe`, `It`, `Should -Be`). Tests live in `tests/` or `samples/<name>/tests/`.
++- Every new sample ships with Pester tests.
++
++## Content
++- Blog posts follow the template: problem → architecture (Mermaid) → implementation → WAF mapping table → limits → try it.
++- Mark preview features with an as-of date. Link Microsoft Learn for product claims.
++- **Confidentiality:** no customer names, tenant/subscription IDs, IP ranges, resource names or naming conventions. Use `contoso`/`fabrikam` and CAF naming examples.
++
++## Tracker
++- Never commit the full tracker. `tracker/contributions.csv` holds public columns only (see `scripts/lib/public-columns.mjs`). `tests/Privacy.Tests.ps1` enforces this.
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000..a5d1f39
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,59 @@
++name: CI
++
++on:
++  pull_request:
++  push:
++    branches: [main]
++
++permissions:
++  contents: read
++
++concurrency:
++  group: ci-${{ github.ref }}
++  cancel-in-progress: true
++
++jobs:
++  site:
++    name: Site build
++    runs-on: ubuntu-latest
++    defaults:
++      run:
++        working-directory: website
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          fetch-depth: 0 # last-updated dates
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++          cache: npm
++          cache-dependency-path: website/package-lock.json
++      - run: npm ci
++      - run: npm test
++      - run: npm run build
++
++  infra-and-tests:
++    name: Bicep + Pester
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - name: Install Bicep
++        run: az bicep install && az bicep version
++      - name: Bicep lint
++        run: az bicep lint --file infra/main.bicep
++      - name: Pester
++        shell: pwsh
++        run: |
++          Install-Module Pester -MinimumVersion 5.5 -Force -Scope CurrentUser -SkipPublisherCheck
++          $config = New-PesterConfiguration
++          $config.Run.Path = './tests'
++          $config.Run.Exit = $true
++          $config.Output.Verbosity = 'Detailed'
++          $config.TestResult.Enabled = $true
++          $config.TestResult.OutputPath = 'pester-results.xml'
++          Invoke-Pester -Configuration $config
++      - uses: actions/upload-artifact@v4
++        if: always()
++        with:
++          name: pester-results
++          path: pester-results.xml
+diff --git a/.github/workflows/deploy-infra.yml b/.github/workflows/deploy-infra.yml
+new file mode 100644
+index 0000000..a82cdfd
+--- /dev/null
++++ b/.github/workflows/deploy-infra.yml
+@@ -0,0 +1,55 @@
++name: Deploy infra
++
++on:
++  workflow_dispatch:
++  push:
++    branches: [main]
++    paths: ['infra/**']
++
++permissions:
++  contents: read
++  id-token: write # OIDC
++
++concurrency:
++  group: deploy-infra
++  cancel-in-progress: false
++
++jobs:
++  what-if:
++    # Set repo variable AZURE_CLIENT_ID (OIDC) to enable.
++    if: vars.AZURE_CLIENT_ID != ''
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: azure/login@v2
++        with:
++          client-id: ${{ vars.AZURE_CLIENT_ID }}
++          tenant-id: ${{ vars.AZURE_TENANT_ID }}
++          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
++      - name: What-if
++        run: |
++          az deployment group what-if \
++            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
++            --template-file infra/main.bicep \
++            --parameters infra/main.bicepparam \
++            --result-format FullResourcePayloads
++
++  deploy:
++    needs: what-if
++    runs-on: ubuntu-latest
++    environment: production # add required reviewers on this environment for a manual approval gate
++    steps:
++      - uses: actions/checkout@v4
++      - uses: azure/login@v2
++        with:
++          client-id: ${{ vars.AZURE_CLIENT_ID }}
++          tenant-id: ${{ vars.AZURE_TENANT_ID }}
++          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
++      - name: Deploy
++        run: |
++          az deployment group create \
++            --name "frontier-platform-${{ github.run_number }}" \
++            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
++            --template-file infra/main.bicep \
++            --parameters infra/main.bicepparam \
++            --query properties.outputs
+diff --git a/.github/workflows/deploy-site.yml b/.github/workflows/deploy-site.yml
+new file mode 100644
+index 0000000..63ea918
+--- /dev/null
++++ b/.github/workflows/deploy-site.yml
+@@ -0,0 +1,59 @@
++name: Deploy site
++
++on:
++  push:
++    branches: [main]
++    paths: ['website/**', 'tracker/**', 'scripts/**', '.github/workflows/deploy-site.yml']
++  pull_request:
++    types: [opened, synchronize, reopened, closed]
++    branches: [main]
++    paths: ['website/**', 'tracker/**', 'scripts/**']
++
++permissions:
++  contents: read
++  pull-requests: write
++
++jobs:
++  build-and-deploy:
++    # Previews only for PRs from this repo (secrets are not available to forks).
++    # Set repo variable SITE_DEPLOY_ENABLED=true once the Static Web App and its token exist.
++    if: vars.SITE_DEPLOY_ENABLED == 'true' && (github.event_name == 'push' || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository))
++    runs-on: ubuntu-latest
++    environment: ${{ github.event_name == 'push' && 'production' || 'preview' }}
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          fetch-depth: 0 # last-updated dates
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++          cache: npm
++          cache-dependency-path: website/package-lock.json
++      - name: Build
++        working-directory: website
++        env:
++          SITE_URL: ${{ vars.SITE_URL }}
++          APPINSIGHTS_CONNECTION_STRING: ${{ vars.APPINSIGHTS_CONNECTION_STRING }}
++        run: |
++          npm ci
++          npm run build
++      - name: Deploy to Azure Static Web Apps
++        uses: Azure/static-web-apps-deploy@v1
++        with:
++          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
++          repo_token: ${{ secrets.GITHUB_TOKEN }}
++          action: upload
++          app_location: website/build
++          skip_app_build: true
++          skip_api_build: true
++
++  close-preview:
++    if: vars.SITE_DEPLOY_ENABLED == 'true' && github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
++    runs-on: ubuntu-latest
++    environment: preview
++    steps:
++      - uses: Azure/static-web-apps-deploy@v1
++        with:
++          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
++          action: close
++          app_location: website/build
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..b3d5c30
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,13 @@
++node_modules/
++website/build/
++website/.docusaurus/
++website/.cache-loader/
++infra/main.json
++.env
++.env.*
++*.log
++.DS_Store
++# never commit the full (internal) tracker
++tracker/tracker.csv
++tracker/*internal*
++website/docs/activity.md
+diff --git a/LICENSE b/LICENSE
+index 7335aa2..c5225ef 100644
+--- a/LICENSE
++++ b/LICENSE
+@@ -1,6 +1,6 @@
+ MIT License
+ 
+-Copyright (c) 2026 Jonas Cordsen
++Copyright (c) 2026 Jonas Blicher-Cordsen
+ 
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+diff --git a/README.md b/README.md
+index f0da106..c020049 100644
+--- a/README.md
++++ b/README.md
+@@ -31,7 +31,7 @@ npm start
+ 1. **Azure:** create a resource group and a federated credential (OIDC) for this repo's `main` branch and the `production` environment. Grant **Contributor** on the resource group.
+ 2. **GitHub → Settings → Secrets and variables → Actions → Variables:** `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`.
+ 3. Run the **Deploy infra** workflow (manually). It runs `what-if` and then deploys.
+-4. Copy the Static Web App deployment token to the secret `AZURE_STATIC_WEB_APPS_API_TOKEN`, and the App Insights connection string to the variable `APPINSIGHTS_CONNECTION_STRING`. Set `SITE_URL` to the site's URL.
++4. Copy the Static Web App deployment token to the secret `AZURE_STATIC_WEB_APPS_API_TOKEN`, and the App Insights connection string to the variable `APPINSIGHTS_CONNECTION_STRING`. Set `SITE_URL` to the site's URL, and set the variable `SITE_DEPLOY_ENABLED` to `true`.
+ 5. Push to `main`. **Deploy site** builds and publishes. Pull requests get preview environments.
+ 
+ ## Updating the activity log
+diff --git a/website/blog/authors.yml b/website/blog/authors.yml
+index 1808a42..b2f8f51 100644
+--- a/website/blog/authors.yml
++++ b/website/blog/authors.yml
+@@ -1,5 +1,5 @@
+ jonas:
+-  name: Jonas Cordsen
++  name: Jonas Blicher-Cordsen
+   title: Frontier Transformation Engineer
+   url: https://github.com/JonasCordsen
+   image_url: https://github.com/JonasCordsen.png
+diff --git a/website/src/pages/about.md b/website/src/pages/about.md
+index 1586382..9d4e889 100644
+--- a/website/src/pages/about.md
++++ b/website/src/pages/about.md
+@@ -1,11 +1,11 @@
+ ---
+ title: About
+-description: About Jonas Cordsen, Frontier Transformation Engineer.
++description: About Jonas Blicher-Cordsen, Frontier Transformation Engineer.
+ ---
+ 
+ # About
+ 
+-**Jonas Cordsen** is a Senior Frontier Transformation Engineer at Fellowmind in Copenhagen. He designs and automates enterprise Azure platforms based on the Cloud Adoption Framework and Azure Landing Zones, using Bicep, Azure Verified Modules, PowerShell/Pester and Azure DevOps.
++**Jonas Blicher-Cordsen** is a Senior Frontier Transformation Engineer at Fellowmind in Copenhagen. He designs and automates enterprise Azure platforms based on the Cloud Adoption Framework and Azure Landing Zones, using Bicep, Azure Verified Modules, PowerShell/Pester and Azure DevOps.
+ 
+ His current focus is **agentic DevOps**: running GitHub Copilot coding agents and Microsoft Foundry hosted agents through the same governed loop of policy, tests, evaluation gates and continuous evaluation. He contributes to the Azure Landing Zones open-source projects.
+ 
+-- 
+2.43.0
+

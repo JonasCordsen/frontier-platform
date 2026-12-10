@@ -1,11 +1,11 @@
 ---
 title: About
-description: About Jonas Cordsen, Frontier Transformation Engineer.
+description: About Jonas Blicher-Cordsen, Frontier Transformation Engineer.
 ---
 
 # About
 
-**Jonas Cordsen** is a Senior Frontier Transformation Engineer at Fellowmind in Copenhagen. He designs and automates enterprise Azure platforms based on the Cloud Adoption Framework and Azure Landing Zones, using Bicep, Azure Verified Modules, PowerShell/Pester and Azure DevOps.
+**Jonas Blicher-Cordsen** is a Senior Frontier Transformation Engineer at Fellowmind in Copenhagen. He designs and automates enterprise Azure platforms based on the Cloud Adoption Framework and Azure Landing Zones, using Bicep, Azure Verified Modules, PowerShell/Pester and Azure DevOps.
 
 His current focus is **agentic DevOps**: running GitHub Copilot coding agents and Microsoft Foundry hosted agents through the same governed loop of policy, tests, evaluation gates and continuous evaluation. He contributes to the Azure Landing Zones open-source projects.
 
