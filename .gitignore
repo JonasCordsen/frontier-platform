@@ -11,3 +11,4 @@ infra/main.json
 tracker/tracker.csv
 tracker/*internal*
 website/docs/activity.md
+Claude outputs/
